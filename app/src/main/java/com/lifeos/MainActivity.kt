@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -277,12 +278,16 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
 @Composable private fun ContributionGrid(counts: Map<Long, Int>, modifier: Modifier = Modifier, onDayClick: (LocalDate) -> Unit = {}) {
     val months = remember { (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) } }
     Canvas(modifier.pointerInput(months, counts) {
+        val cellGap = 2.dp.toPx()
+        val monthGap = 7.dp.toPx()
+        val labelHeight = 15.dp.toPx()
+        val canvasWidth = size.width.toFloat()
+        val canvasHeight = size.height.toFloat()
         detectTapGestures { tap ->
-            val cellGap = 2.dp.toPx(); val monthGap = 7.dp.toPx(); val labelHeight = 15.dp.toPx()
-            val gridHeight = size.height - labelHeight
+            val gridHeight = canvasHeight - labelHeight
             val weekCounts = months.map { m -> val offset = m.atDay(1).dayOfWeek.value % 7; (offset + m.lengthOfMonth() + 6) / 7 }
             val totalWeeks = weekCounts.sum()
-            val cell = ((size.width - monthGap * (months.size - 1) - cellGap * (totalWeeks - months.size)) / totalWeeks).coerceAtLeast(2f)
+            val cell = ((canvasWidth - monthGap * (months.size - 1) - cellGap * (totalWeeks - months.size)) / totalWeeks).coerceAtLeast(2f)
             val rowStep = (gridHeight - cellGap * 6) / 7f
             var xStart = 0f
             months.forEachIndexed { idx, month ->
