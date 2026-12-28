@@ -24,6 +24,7 @@ abstract class Card(private val layout: Int, private val tab: String = "Today") 
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE))
         face = c.resources.getFont(R.font.urbanist_semi)
+        applyWidgetAppearance(c, v, javaClass.simpleName)
         draw(c, v)
         m.updateAppWidget(ids, v)
     }
@@ -39,7 +40,17 @@ abstract class Card(private val layout: Int, private val tab: String = "Today") 
             val dao = Db.dao(c); val logs = dao.logs().first(); val id = i.getLongExtra("id", 0)
             if (id == 0L) {
                 val have = logs.filter { it.day == today() }.map { it.itemId }
-                (1L..8L).firstOrNull { -it !in have }?.let { dao.add(Log(-it, today())) }
+                (1L..12L).firstOrNull { -it !in have }?.let { dao.add(Log(-it, today())) }
+                val count = dao.logs().first().count { it.day == today() && it.itemId in -12L..-1L }
+                val prefs = c.getSharedPreferences("widget_water", Context.MODE_PRIVATE)
+                for (frame in 1..8) {
+                    prefs.edit().putFloat("progress", (count - 1).coerceAtLeast(0) + frame / 8f).apply()
+                    val ids = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, WaterWidget::class.java))
+                    c.sendBroadcast(Intent(c, WaterWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+                    delay(65)
+                }
+                prefs.edit().remove("progress").apply()
             } else {
                 val habit = dao.items().first().any { it.id == id && it.kind == "Habit" }
                 val old = logs.find { it.itemId == id && (!habit || it.day == today()) }
@@ -48,6 +59,46 @@ abstract class Card(private val layout: Int, private val tab: String = "Today") 
             refreshWidgets(c)
         }
     }
+}
+
+
+private fun applyWidgetAppearance(c: Context, v: RemoteViews, className: String) {
+    val key = when (className) {
+        "MoneyWidget" -> "money"
+        "LifeWidget" -> "habits"
+        "SystemWidget" -> "system"
+        "WaterWidget" -> "water"
+        "StreakWidget" -> "contributions"
+        "NoteWidget" -> "tasks"
+        "ClipboardWidget" -> "clipboard"
+        else -> "default"
+    }
+    val prefs = c.getSharedPreferences("widget_custom", Context.MODE_PRIVATE)
+    val global = c.getSharedPreferences("widget_appearance", Context.MODE_PRIVATE)
+    val glass = prefs.getInt("${key}_glass", global.getInt("glass", 78)).coerceIn(0, 100)
+    val glassStep = listOf(0, 25, 50, 75, 100).minBy { kotlin.math.abs(it - glass) }
+    val radius = prefs.getInt("${key}_radius", 20).let { listOf(12, 20, 28).minBy { r -> kotlin.math.abs(r - it) } }
+    val bgId = c.resources.getIdentifier("widget_bg_g${glassStep}_r${radius}", "drawable", c.packageName)
+    if (bgId != 0) v.setInt(R.id.root, "setBackgroundResource", bgId)
+    val accent = when (prefs.getString("${key}_accent", "green")) {
+        "blue" -> 0xFF8AA9E8.toInt()
+        "amber" -> 0xFFE6B86A.toInt()
+        "white" -> 0xFFE8E9EC.toInt()
+        else -> 0xFF65C98B.toInt()
+    }
+    v.setTextColor(R.id.h, accent)
+    v.setTextColor(R.id.t, accent)
+    val density = prefs.getString("${key}_density", "balanced") ?: "balanced"
+    val compact = density == "compact"
+    val detailed = density == "detailed"
+    v.setViewPadding(R.id.root, if (compact) 7 else if (detailed) 15 else 11,
+        if (compact) 7 else if (detailed) 15 else 11, if (compact) 7 else if (detailed) 15 else 11,
+        if (compact) 7 else if (detailed) 15 else 11)
+    v.setTextViewTextSize(R.id.h, android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else if (detailed) 17f else 15f)
+    v.setTextViewTextSize(R.id.t, android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else if (detailed) 13f else 12f)
+    if (density == "compact") v.setViewPadding(R.id.t, 0, 0, 0, 0)
+    val visible = prefs.getBoolean("${key}_visible", true)
+    v.setViewVisibility(R.id.root, if (visible) View.VISIBLE else View.INVISIBLE)
 }
 
 private var face: Typeface? = null
@@ -79,17 +130,18 @@ class MoneyWidget : Card(R.layout.image_widget, "Money") {
 }
 class WaterWidget : Card(R.layout.image_widget) {
     override suspend fun draw(c: Context, v: RemoteViews) {
-        val n = Db.dao(c).logs().first().count { it.day == today() && it.itemId in -8L..-1L }
+        val n = Db.dao(c).logs().first().count { it.day == today() && it.itemId in -12L..-1L }
+        val animated = c.getSharedPreferences("widget_water", Context.MODE_PRIVATE).getFloat("progress", n.toFloat()).coerceIn(0f, 12f)
         v.setTextViewText(R.id.h, "Water")
         v.setImageViewBitmap(R.id.img, picture(200, 200) { p ->
             p.style = Paint.Style.STROKE; p.strokeWidth = 22f; p.strokeCap = Paint.Cap.ROUND
             p.color = c.getColor(R.color.track); drawCircle(100f, 100f, 84f, p)
             p.shader = LinearGradient(0f, 0f, 200f, 200f, 0xFF64D2FF.toInt(), 0xFF5E5CE6.toInt(), Shader.TileMode.CLAMP)
-            if (n > 0) drawArc(16f, 16f, 184f, 184f, -90f, n * 45f, false, p)
+            if (animated > 0f) drawArc(16f, 16f, 184f, 184f, -90f, animated * 30f, false, p)
             p.shader = null; p.style = Paint.Style.FILL; p.textSize = 42f; p.textAlign = Paint.Align.CENTER
-            p.color = c.getColor(R.color.ink); drawText("${n * 100 / 8}%", 100f, 114f, p)
+            p.color = c.getColor(R.color.ink); drawText("${(animated * 100 / 12).toInt()}%", 100f, 114f, p)
         })
-        v.setTextViewText(R.id.t, "$n of 8, tap to add")
+        v.setTextViewText(R.id.t, "$n of 12, tap to add")
         v.setOnClickPendingIntent(R.id.root, tap(c, 0))
     }
 }
@@ -117,6 +169,8 @@ abstract class ListCard(private val kind: String, private val heading: String) :
             val i = if (n == 3 && note != null) note else list.getOrNull(n)
             val done = logs.any { it.itemId == i?.id && it.day == today() }
             v.setTextViewText(row, when { i == null -> ""; i.kind == "Note" -> "✎  ${i.title}"; done -> "◉  ${i.title}"; else -> "○  ${i.title}" })
+            val density = c.getSharedPreferences("widget_custom", Context.MODE_PRIVATE).getString("${if (kind == "Habit") "habits" else "tasks"}_density", "balanced")
+            v.setTextViewTextSize(row, android.util.TypedValue.COMPLEX_UNIT_SP, if (density == "compact") 11f else if (density == "detailed") 15f else 13f)
             if (i != null && i.kind != "Note") v.setOnClickPendingIntent(row, tap(c, i.id))
         }
     }
@@ -128,25 +182,49 @@ class SystemWidget : Card(R.layout.image_widget, "System") {
         val lines = deviceStats(c).lines()
         val battery = Regex("""(\d+)%""").find(lines[0])?.groupValues?.get(1)?.toInt() ?: 0
         val m = android.app.ActivityManager.MemoryInfo().also { c.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }
-        hide(v, R.id.h, R.id.t)
-        v.setImageViewBitmap(R.id.img, picture(320, 140) { p ->
+        val rxBefore = android.net.TrafficStats.getTotalRxBytes()
+        val txBefore = android.net.TrafficStats.getTotalTxBytes()
+        delay(1000)
+        val rxAfter = android.net.TrafficStats.getTotalRxBytes()
+        val txAfter = android.net.TrafficStats.getTotalTxBytes()
+        val down = if (rxBefore >= 0 && rxAfter >= rxBefore) rxAfter - rxBefore else 0L
+        val up = if (txBefore >= 0 && txAfter >= txBefore) txAfter - txBefore else 0L
+        v.setTextViewText(R.id.h, "Device monitor")
+        v.setTextViewText(R.id.t, "↓ ${trafficRate(down)}     ↑ ${trafficRate(up)}")
+        v.setImageViewBitmap(R.id.img, picture(320, 110) { p ->
             fun bar(y: Float, label: String, part: Float, color: Int) {
-                p.color = c.getColor(R.color.ink); p.textSize = 25f; drawText(label, 4f, y, p)
-                p.color = c.getColor(R.color.track); drawRoundRect(4f, y + 12, 316f, y + 26, 7f, 7f, p)
-                p.color = color; drawRoundRect(4f, y + 12, 4 + 312 * part, y + 26, 7f, 7f, p)
+                p.color = c.getColor(R.color.ink); p.textSize = 22f; drawText(label, 4f, y, p)
+                p.color = c.getColor(R.color.track); drawRoundRect(4f, y + 10, 316f, y + 23, 7f, 7f, p)
+                p.color = color; drawRoundRect(4f, y + 10, 4 + 312 * part.coerceIn(0f, 1f), y + 23, 7f, 7f, p)
             }
-            bar(30f, lines[0], battery / 100f, GREEN)
-            bar(100f, lines[1], 1f - m.availMem.toFloat() / m.totalMem, 0xFF8B7CF6.toInt())
+            bar(25f, "Battery ${battery}%", battery / 100f, GREEN)
+            bar(82f, "RAM", 1f - m.availMem.toFloat() / m.totalMem, 0xFF8B9FC8.toInt())
         })
     }
 }
+private fun trafficRate(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB/s", bytesPerSecond / 1_000_000.0)
+    bytesPerSecond >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSecond / 1_000.0)
+    else -> "$bytesPerSecond B/s"
+}
+
+class ClipboardWidget : Card(R.layout.text_widget, "Tools") {
+    override suspend fun draw(c: Context, v: RemoteViews) {
+        val raw = c.getSharedPreferences("lifeos_features", Context.MODE_PRIVATE).getString("clipboard_vault", "[]") ?: "[]"
+        val clips = runCatching { org.json.JSONArray(raw) }.getOrElse { org.json.JSONArray() }
+        v.setTextViewText(R.id.h, "Clipboard history  ·  ${clips.length()}")
+        val latest = clips.optJSONObject(clips.length() - 1)?.optString("text").orEmpty()
+        v.setTextViewText(R.id.t, if (latest.isBlank()) "No saved clips yet · capture from Tools" else latest.replace('\n', ' ').take(100))
+    }
+}
+
 class ClockWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) =
         m.updateAppWidget(ids, RemoteViews(c.packageName, R.layout.clock_widget))
 }
 
 fun refreshWidgets(c: Context) = listOf(MoneyWidget::class.java, LifeWidget::class.java, SystemWidget::class.java,
-    WaterWidget::class.java, StreakWidget::class.java, NoteWidget::class.java).forEach {
+    WaterWidget::class.java, StreakWidget::class.java, NoteWidget::class.java, ClipboardWidget::class.java).forEach {
     val ids = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, it))
     c.sendBroadcast(Intent(c, it).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
 }

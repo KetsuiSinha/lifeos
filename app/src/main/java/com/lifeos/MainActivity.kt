@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
@@ -260,7 +261,7 @@ private fun greeting(): String {
             HorizontalDivider(color = CardEdge)
         }
         val counts = logs.filter { it.itemId > 0 }.groupingBy { it.day }.eachCount()
-        ContributionGrid(counts, Modifier.fillMaxWidth().height(54.dp))
+        ContributionGrid(counts, Modifier.fillMaxWidth().height(91.dp))
         val streak = currentStreak(counts)
         Text("●  $streak day streak     ${logs.count { it.itemId > 0 }} contributions", color = Green, fontSize = 12.sp)
     }
@@ -273,18 +274,73 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
     return n
 }
 
-@Composable private fun ContributionGrid(counts: Map<Long, Int>, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val cols = 26
-        val gap = 3.dp.toPx()
-        val cell = ((size.width - gap * (cols - 1)) / cols).coerceAtLeast(2f)
-        for (i in 0 until 182) {
-            val day = today() - 181 + i
-            val n = counts[day] ?: 0
-            val color = when { n == 0 -> Color(0xFF25272D); n == 1 -> Color(0xFF285B43); n <= 3 -> Color(0xFF39865C); else -> Green }
-            val x = (i / 7) * (cell + gap)
-            val y = (i % 7) * (cell + gap)
-            drawRoundRect(color, Offset(x, y), androidx.compose.ui.geometry.Size(cell, cell), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+@Composable private fun ContributionGrid(counts: Map<Long, Int>, modifier: Modifier = Modifier, onDayClick: (LocalDate) -> Unit = {}) {
+    val months = remember { (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) } }
+    Canvas(modifier.pointerInput(months, counts) {
+        detectTapGestures { tap ->
+            val cellGap = 2.dp.toPx(); val monthGap = 7.dp.toPx(); val labelHeight = 15.dp.toPx()
+            val gridHeight = size.height - labelHeight
+            val weekCounts = months.map { m -> val offset = m.atDay(1).dayOfWeek.value % 7; (offset + m.lengthOfMonth() + 6) / 7 }
+            val totalWeeks = weekCounts.sum()
+            val cell = ((size.width - monthGap * (months.size - 1) - cellGap * (totalWeeks - months.size)) / totalWeeks).coerceAtLeast(2f)
+            val rowStep = (gridHeight - cellGap * 6) / 7f
+            var xStart = 0f
+            months.forEachIndexed { idx, month ->
+                val weeks = weekCounts[idx]; val monthWidth = weeks * cell + (weeks - 1) * cellGap
+                val offset = month.atDay(1).dayOfWeek.value % 7
+                for (day in 1..month.lengthOfMonth()) {
+                    val pos = offset + day - 1
+                    val x = xStart + (pos / 7) * (cell + cellGap)
+                    val y = (pos % 7) * rowStep
+                    if (tap.x in x..(x + cell) && tap.y in y..(y + rowStep - cellGap)) onDayClick(month.atDay(day))
+                }
+                xStart += monthWidth + monthGap
+            }
+        }
+    }) {
+        val cellGap = 2.dp.toPx()
+        val monthGap = 7.dp.toPx()
+        val labelHeight = 15.dp.toPx()
+        val gridHeight = size.height - labelHeight
+        val weekCounts = months.map { month ->
+            val offset = month.atDay(1).dayOfWeek.value % 7
+            (offset + month.lengthOfMonth() + 6) / 7
+        }
+        val totalWeeks = weekCounts.sum()
+        val totalMonthGaps = monthGap * (months.size - 1)
+        val totalCellGaps = cellGap * (totalWeeks - months.size)
+        val cell = ((size.width - totalMonthGaps - totalCellGaps) / totalWeeks).coerceAtLeast(2f)
+        val rowStep = (gridHeight - cellGap * 6) / 7f
+        val native = drawContext.canvas.nativeCanvas
+        val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(146, 147, 155)
+            textSize = 10.dp.toPx()
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        }
+        var xStart = 0f
+        months.forEachIndexed { monthIndex, month ->
+            val weeks = weekCounts[monthIndex]
+            val monthWidth = weeks * cell + (weeks - 1) * cellGap
+            val offset = month.atDay(1).dayOfWeek.value % 7
+            for (day in 1..month.lengthOfMonth()) {
+                val date = month.atDay(day)
+                val week = (offset + day - 1) / 7
+                val weekday = (offset + day - 1) % 7
+                val count = counts[date.toEpochDay()] ?: 0
+                val color = when {
+                    count == 0 -> Color(0xFF25272D)
+                    count == 1 -> Color(0xFF285B43)
+                    count <= 3 -> Color(0xFF39865C)
+                    else -> Green
+                }
+                val x = xStart + week * (cell + cellGap)
+                val y = weekday * rowStep
+                drawRoundRect(color, Offset(x, y), androidx.compose.ui.geometry.Size(cell, (rowStep - cellGap).coerceAtLeast(2f)), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            }
+            val label = month.format(DateTimeFormatter.ofPattern("MMM"))
+            native.drawText(label, xStart + monthWidth / 2f, size.height - 2.dp.toPx(), labelPaint)
+            xStart += monthWidth + monthGap
         }
     }
 }
@@ -311,7 +367,21 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
 @Composable private fun SystemPreview(open: () -> Unit) {
     val c = LocalContext.current
     var stats by remember { mutableStateOf(deviceStats(c)) }
-    LaunchedEffect(Unit) { while (true) { delay(5000); stats = deviceStats(c) } }
+    var network by remember { mutableStateOf("↓ —   ↑ —") }
+    LaunchedEffect(Unit) {
+        var oldRx = android.net.TrafficStats.getTotalRxBytes()
+        var oldTx = android.net.TrafficStats.getTotalTxBytes()
+        while (true) {
+            delay(2000)
+            stats = deviceStats(c)
+            val rx = android.net.TrafficStats.getTotalRxBytes()
+            val tx = android.net.TrafficStats.getTotalTxBytes()
+            if (oldRx >= 0 && oldTx >= 0 && rx >= oldRx && tx >= oldTx) {
+                network = "↓ ${formatTrafficRate((rx - oldRx) / 2)}   ↑ ${formatTrafficRate((tx - oldTx) / 2)}"
+            }
+            oldRx = rx; oldTx = tx
+        }
+    }
     val lines = stats.lines()
     PremiumCard(Modifier.clickable(onClick = open)) {
         CardHeading("⌁   System Monitor", "DETAILS  →", open)
@@ -323,8 +393,15 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
             SystemMini("STORAGE", storage?.groupValues?.get(1) ?: "—", storage?.groupValues?.get(2)?.let { "$it GB" } ?: "", Muted, Modifier.weight(1f))
             SystemMini("BATTERY", "$battery%", lines.firstOrNull()?.substringAfter("%")?.trim() ?: "", Green, Modifier.weight(1f))
         }
+        Text("INTERNET  ·  $network", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text("Tap for device health, permissions and live readings", color = Muted, fontSize = 11.sp)
     }
+}
+
+private fun formatTrafficRate(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB/s", bytesPerSecond / 1_000_000.0)
+    bytesPerSecond >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSecond / 1_000.0)
+    else -> "$bytesPerSecond B/s"
 }
 
 @Composable private fun SystemMini(label: String, value: String, sub: String, color: Color, modifier: Modifier) {
@@ -360,7 +437,13 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
         }
         PremiumCard {
             CardHeading("Contribution activity", "${activity.values.sum()} TOTAL")
-            ContributionGrid(activity, Modifier.fillMaxWidth().height(74.dp))
+            var selectedContributionDay by remember { mutableStateOf(LocalDate.now()) }
+            ContributionGrid(activity, Modifier.fillMaxWidth().height(98.dp)) { selectedContributionDay = it }
+            val selectedLogs = logs.filter { it.day == selectedContributionDay.toEpochDay() && it.itemId > 0 }
+            val selectedTitles = selectedLogs.mapNotNull { log -> items.find { it.id == log.itemId }?.title }
+            Text(selectedContributionDay.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (selectedTitles.isEmpty()) Text("No completed tasks or habits recorded on this day.", color = Muted, fontSize = 12.sp)
+            else selectedTitles.forEach { Text("✓  $it", color = Green, fontSize = 12.sp) }
             Text("${currentStreak(activity)} day streak · Organise something every day.", color = Green, fontSize = 12.sp)
         }
         PremiumCard {
@@ -486,6 +569,37 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
             Text("Wi-Fi name and signal details depend on Android location and nearby-device permissions.", color = Muted, fontSize = 12.sp)
         }
         PremiumCard {
+            val widgetPrefs = remember { c.getSharedPreferences("widget_appearance", android.content.Context.MODE_PRIVATE) }
+            var glass by remember { mutableFloatStateOf(widgetPrefs.getInt("glass", 78).toFloat()) }
+            CardHeading("Widget appearance", "GLOBAL")
+            Text("Glass effect · ${glass.toInt()}%", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Slider(value = glass, onValueChange = { glass = it }, valueRange = 0f..100f,
+                onValueChangeFinished = {
+                    widgetPrefs.edit().putInt("glass", glass.toInt()).apply()
+                    val custom = c.getSharedPreferences("widget_custom", android.content.Context.MODE_PRIVATE).edit()
+                    listOf("money", "habits", "system", "water", "contributions", "tasks", "clipboard").forEach { custom.putInt("${it}_glass", glass.toInt()) }
+                    custom.apply(); refreshWidgets(c)
+                })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Solid", color = Muted, fontSize = 11.sp); Text("Frosted glass", color = Muted, fontSize = 11.sp)
+            }
+            Text("Android home-screen widgets cannot use true live background blur. This adjusts translucency and lets your wallpaper show through.", color = Muted, fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf("Solid" to 0, "Frosted" to 55, "Floating" to 90).forEach { (label, value) ->
+                    FilterChip(selected = glass.toInt() in (value - 8)..(value + 8), onClick = {
+                        glass = value.toFloat(); widgetPrefs.edit().putInt("glass", value).apply()
+                        val custom = c.getSharedPreferences("widget_custom", android.content.Context.MODE_PRIVATE).edit()
+                        listOf("money", "habits", "system", "water", "contributions", "tasks", "clipboard").forEach {
+                            custom.putInt("${it}_glass", value).putInt("${it}_radius", if (label == "Solid") 12 else if (label == "Frosted") 20 else 28)
+                                .putString("${it}_density", if (label == "Solid") "compact" else if (label == "Frosted") "balanced" else "detailed")
+                        }
+                        custom.apply(); refreshWidgets(c)
+                    }, label = { Text(label, fontSize = 11.sp) })
+                }
+            }
+        }
+        WidgetCustomizationControls()
+        PremiumCard {
             CardHeading("Appearance")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Dark", "Light").forEach { option ->
@@ -501,6 +615,69 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
             OutlinedButton(onClick = { c.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Notification access") }
         }
         AppOverlayRules()
+    }
+}
+
+@Composable private fun WidgetCustomizationControls() {
+    val c = LocalContext.current
+    val prefs = remember { c.getSharedPreferences("widget_custom", android.content.Context.MODE_PRIVATE) }
+    val widgets = listOf(
+        "money" to "Finance", "habits" to "Habits", "system" to "System monitor",
+        "water" to "Water tracker", "contributions" to "Contribution calendar",
+        "tasks" to "Tasks and notes", "clipboard" to "Clipboard history"
+    )
+    var expanded by remember { mutableStateOf("money") }
+    var revision by remember { mutableIntStateOf(0) }
+    fun save(key: String, value: Any) {
+        prefs.edit().apply {
+            when (value) { is Int -> putInt(key, value); is String -> putString(key, value); is Boolean -> putBoolean(key, value) }
+        }.apply()
+        revision++
+        refreshWidgets(c)
+    }
+    PremiumCard {
+        CardHeading("Customize each widget", "PER WIDGET")
+        Text("Choose a preset, then fine-tune glass, accent, corner shape and density independently.", color = Muted, fontSize = 12.sp)
+        widgets.forEach { (key, title) ->
+            val isOpen = expanded == key
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().clickable { expanded = if (isOpen) "" else key }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (isOpen) "−" else "+", color = Muted, fontSize = 20.sp)
+                }
+                if (isOpen) {
+                    var glass by remember(key, revision) { mutableFloatStateOf(prefs.getInt("${key}_glass", 78).toFloat()) }
+                    var radius by remember(key, revision) { mutableFloatStateOf(prefs.getInt("${key}_radius", 20).toFloat()) }
+                    Text("Glass · ${glass.toInt()}%", color = Muted, fontSize = 12.sp)
+                    Slider(value = glass, onValueChange = { glass = it }, valueRange = 0f..100f,
+                        onValueChangeFinished = { save("${key}_glass", glass.toInt()) })
+                    Text("Corner radius · ${radius.toInt()} dp", color = Muted, fontSize = 12.sp)
+                    Slider(value = radius, onValueChange = { radius = it }, valueRange = 12f..28f, steps = 1,
+                        onValueChangeFinished = { save("${key}_radius", radius.toInt()) })
+                    Text("Accent", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf("green" to Green, "blue" to Blue, "amber" to Color(0xFFE6B86A), "white" to Ink).forEach { (name, color) ->
+                            FilterChip(selected = (prefs.getString("${key}_accent", "green") == name),
+                                onClick = { save("${key}_accent", name) }, label = { Text(name.replaceFirstChar { it.uppercase() }, fontSize = 10.sp) },
+                                leadingIcon = { Box(Modifier.size(8.dp).background(color, CircleShape)) })
+                        }
+                    }
+                    Text("Content density", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("compact", "balanced", "detailed").forEach { option ->
+                            FilterChip(selected = prefs.getString("${key}_density", "balanced") == option,
+                                onClick = { save("${key}_density", option) }, label = { Text(option.replaceFirstChar { it.uppercase() }, fontSize = 10.sp) })
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show widget contents", Modifier.weight(1f), color = Ink, fontSize = 12.sp)
+                        Switch(checked = prefs.getBoolean("${key}_visible", true), onCheckedChange = { save("${key}_visible", it) })
+                    }
+                }
+            }
+            Divider(color = CardEdge)
+        }
     }
 }
 

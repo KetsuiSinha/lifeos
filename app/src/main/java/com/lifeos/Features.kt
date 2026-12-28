@@ -118,7 +118,7 @@ fun FeaturesHub() {
             FButton("Save current clipboard") {
                 val cm = c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val text = cm.primaryClip?.getItemAt(0)?.coerceToText(c)?.toString().orEmpty()
-                if (text.isNotBlank()) { val a = readArray(c, "clipboard_vault"); a.put(JSONObject().put("text", text).put("time", System.currentTimeMillis())); while (a.length() > 50) a.remove(0); writeArray(c, "clipboard_vault", a); clipboardMessage = "Saved locally · ${a.length()} entries"; refresh++ } else clipboardMessage = "Clipboard is empty"
+                if (text.isNotBlank()) { val a = readArray(c, "clipboard_vault"); a.put(JSONObject().put("text", text).put("time", System.currentTimeMillis())); while (a.length() > 50) a.remove(0); writeArray(c, "clipboard_vault", a); refreshWidgets(c); clipboardMessage = "Saved locally · ${a.length()} entries"; refresh++ } else clipboardMessage = "Clipboard is empty"
             }
             if (clips.length() > 0) Text("${clips.length()} saved snippets · newest: ${clips.optJSONObject(clips.length()-1)?.optString("text")?.take(72)}", color = FMuted, fontSize = 12.sp)
         }
