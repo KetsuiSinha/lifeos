@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                 "Today" -> TodayDashboard(onNavigate = { tab = it })
                 "Money" -> Money()
                 "Life" -> Life()
+                "Tools" -> FeaturesHub()
                 else -> SystemPage(mode, setMode)
             }
         }
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            listOf("Today" to "⌂", "Money" to "▤", "Life" to "◷", "System" to "⌘").forEach { (name, glyph) ->
+            listOf("Today" to "⌂", "Money" to "▤", "Life" to "◷", "Tools" to "✦", "System" to "⌘").forEach { (name, glyph) ->
                 val active = selected == name
                 val bg by animateColorAsState(if (active) Color(0xFFF0F0F1) else Color.Transparent, tween(220), label = "dockBg")
                 val fg = if (active) Color(0xFF101114) else Muted
@@ -494,10 +495,51 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
         }
         PremiumCard {
             CardHeading("Dynamic Island", "PERMISSIONS")
-            Text("Enable overlay and notification access to show media and notification activity above other apps.", color = Muted, fontSize = 13.sp)
+            Text("Keep the Island visible over other apps. Android requires these permissions; enable both for the full experience.", color = Muted, fontSize = 13.sp)
             Button(onClick = { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}"))) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE9EAEC), contentColor = Color(0xFF111216))) { Text("Allow overlay") }
             OutlinedButton(onClick = { c.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Notification access") }
+        }
+        AppOverlayRules()
+    }
+}
+
+@Composable private fun AppOverlayRules() {
+    val c = LocalContext.current
+    val prefs = remember { c.getSharedPreferences("island_rules", android.content.Context.MODE_PRIVATE) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val apps = remember {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        c.packageManager.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != c.packageName }
+            .map { it.packageName to c.packageManager.getApplicationLabel(it).toString() }
+            .sortedBy { it.second.lowercase() }
+    }
+    PremiumCard {
+        CardHeading("App overlay rules", "PER-APP")
+        Text("Choose how each app appears in the Island. Tap an app to cycle: Full → Compact → Blocked.", color = Muted, fontSize = 12.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            apps.forEach { (pkg, label) ->
+                val rule = prefs.getString(pkg, "full") ?: "full"
+                Row(Modifier.fillMaxWidth().clickable {
+                    val next = when (rule) { "full" -> "compact"; "compact" -> "blocked"; else -> "full" }
+                    prefs.edit().putString(pkg, next).apply(); refresh++
+                }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, color = Ink, fontSize = 13.sp, maxLines = 1)
+                        Text(pkg, color = Muted, fontSize = 10.sp, maxLines = 1)
+                    }
+                    val (caption, tint) = when (rule) {
+                        "compact" -> "COMPACT" to Blue
+                        "blocked" -> "BLOCKED" to Red
+                        else -> "FULL" to Green
+                    }
+                    Text(caption, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider(color = CardEdge)
+            }
         }
     }
 }
