@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
     val accounts by dao.accounts().collectAsState(initial = emptyList())
     val txns by dao.txns().collectAsState(initial = emptyList())
     val todayLogs = logs.filter { it.day == today() }.map { it.itemId }.toSet()
-    val tasks = items.filter { it.kind == "Task" && logs.none { l -> l.itemId == it.id && l.day < today() } }
+    val tasks = items.filter { it.kind == "Task" }
     val habits = items.filter { it.kind == "Habit" }
     val completed = tasks.count { it.id in todayLogs } + habits.count { it.id in todayLogs }
     val total = tasks.size + habits.size
@@ -206,9 +206,9 @@ private fun greeting(): String {
 ) {
     Surface(
         modifier.fillMaxWidth(), color = CardBg, shape = RoundedCornerShape(25.dp),
-        border = BorderStroke(1.dp, CardEdge), shadowElevation = 0.dp
+        border = BorderStroke(1.dp, Color(0xFF343740)), shadowElevation = 0.dp
     ) {
-        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.background(Brush.verticalGradient(listOf(Color(0xFF191B20), Color(0xFF101115)))).padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
@@ -275,145 +275,62 @@ private fun currentStreak(counts: Map<Long, Int>): Int {
     return n
 }
 
+private fun datesCount(month: YearMonth) = month.lengthOfMonth() + 20
+
 @Composable private fun ContributionGrid(counts: Map<Long, Int>, modifier: Modifier = Modifier, onDayClick: (LocalDate) -> Unit = {}) {
-    val months = remember { (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) } }
-    Canvas(modifier.pointerInput(months, counts) {
-        val cellGap = 2.dp.toPx()
-        val monthGap = 7.dp.toPx()
-        val labelHeight = 15.dp.toPx()
-        val canvasWidth = size.width.toFloat()
-        val canvasHeight = size.height.toFloat()
+    val month = remember { YearMonth.now() }
+    val firstVisible = remember(month) { month.atDay(1).minusDays(10) }
+    val lastVisible = remember(month) { month.atEndOfMonth().plusDays(10) }
+    val leadingCells = firstVisible.dayOfWeek.value % 7
+    val rowCount = (leadingCells + datesCount(month) + 6) / 7
+    val dates = remember(firstVisible, lastVisible) {
+        generateSequence(firstVisible) { it.plusDays(1) }.takeWhile { !it.isAfter(lastVisible) }.toList()
+    }
+    Canvas(modifier.pointerInput(dates, counts) {
         detectTapGestures { tap ->
-            val gridHeight = canvasHeight - labelHeight
-            val weekCounts = months.map { m -> val offset = m.atDay(1).dayOfWeek.value % 7; (offset + m.lengthOfMonth() + 6) / 7 }
-            val totalWeeks = weekCounts.sum()
-            val cell = ((canvasWidth - monthGap * (months.size - 1) - cellGap * (totalWeeks - months.size)) / totalWeeks).coerceAtLeast(2f)
-            val rowStep = (gridHeight - cellGap * 6) / 7f
-            var xStart = 0f
-            months.forEachIndexed { idx, month ->
-                val weeks = weekCounts[idx]; val monthWidth = weeks * cell + (weeks - 1) * cellGap
-                val offset = month.atDay(1).dayOfWeek.value % 7
-                for (day in 1..month.lengthOfMonth()) {
-                    val pos = offset + day - 1
-                    val x = xStart + (pos / 7) * (cell + cellGap)
-                    val y = (pos % 7) * rowStep
-                    if (tap.x in x..(x + cell) && tap.y in y..(y + rowStep - cellGap)) onDayClick(month.atDay(day))
-                }
-                xStart += monthWidth + monthGap
-            }
+            val header = 18.dp.toPx()
+            val colW = size.width / 7f
+            val rowH = (size.height - header) / rowCount.toFloat()
+            val col = (tap.x / colW).toInt().coerceIn(0, 6)
+            val row = ((tap.y - header) / rowH).toInt()
+            val index = row * 7 + col - leadingCells
+            if (tap.y >= header && index in dates.indices) onDayClick(dates[index])
         }
     }) {
-        val cellGap = 2.dp.toPx()
-        val monthGap = 7.dp.toPx()
-        val labelHeight = 15.dp.toPx()
-        val gridHeight = size.height - labelHeight
-        val weekCounts = months.map { month ->
-            val offset = month.atDay(1).dayOfWeek.value % 7
-            (offset + month.lengthOfMonth() + 6) / 7
-        }
-        val totalWeeks = weekCounts.sum()
-        val totalMonthGaps = monthGap * (months.size - 1)
-        val totalCellGaps = cellGap * (totalWeeks - months.size)
-        val cell = ((size.width - totalMonthGaps - totalCellGaps) / totalWeeks).coerceAtLeast(2f)
-        val rowStep = (gridHeight - cellGap * 6) / 7f
+        val header = 18.dp.toPx()
+        val colW = size.width / 7f
+        val rowH = (size.height - header) / rowCount.toFloat()
         val native = drawContext.canvas.nativeCanvas
         val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(146, 147, 155)
-            textSize = 10.dp.toPx()
+            color = android.graphics.Color.rgb(146, 147, 155); textSize = 10.dp.toPx()
             textAlign = android.graphics.Paint.Align.CENTER
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
-        var xStart = 0f
-        months.forEachIndexed { monthIndex, month ->
-            val weeks = weekCounts[monthIndex]
-            val monthWidth = weeks * cell + (weeks - 1) * cellGap
-            val offset = month.atDay(1).dayOfWeek.value % 7
-            for (day in 1..month.lengthOfMonth()) {
-                val date = month.atDay(day)
-                val week = (offset + day - 1) / 7
-                val weekday = (offset + day - 1) % 7
-                val count = counts[date.toEpochDay()] ?: 0
-                val color = when {
-                    count == 0 -> Color(0xFF25272D)
-                    count == 1 -> Color(0xFF285B43)
-                    count <= 3 -> Color(0xFF39865C)
-                    else -> Green
-                }
-                val x = xStart + week * (cell + cellGap)
-                val y = weekday * rowStep
-                drawRoundRect(color, Offset(x, y), androidx.compose.ui.geometry.Size(cell, (rowStep - cellGap).coerceAtLeast(2f)), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-            }
-            val label = month.format(DateTimeFormatter.ofPattern("MMM"))
-            native.drawText(label, xStart + monthWidth / 2f, size.height - 2.dp.toPx(), labelPaint)
-            xStart += monthWidth + monthGap
+        listOf("S", "M", "T", "W", "T", "F", "S").forEachIndexed { i, label ->
+            native.drawText(label, colW * (i + .5f), 12.dp.toPx(), labelPaint)
         }
-    }
-}
-
-@Composable private fun ClockPreview() {
-    var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = java.time.LocalDateTime.now() } }
-    PremiumCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(now.format(DateTimeFormatter.ofPattern("h:mm")), color = Ink, fontSize = 47.sp, fontWeight = FontWeight.Light, letterSpacing = (-2).sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(now.format(DateTimeFormatter.ofPattern("EEE, d MMM")), color = Muted, fontSize = 13.sp)
-                    Text("  ·  ${now.format(DateTimeFormatter.ofPattern("a"))}", color = Muted, fontSize = 13.sp)
-                }
+        dates.forEachIndexed { index, date ->
+            val position = leadingCells + index
+            val col = position % 7; val row = position / 7
+            val x = col * colW; val y = header + row * rowH
+            val count = counts[date.toEpochDay()] ?: 0
+            val inMonth = YearMonth.from(date) == month
+            val color = when {
+                count == 0 -> if (inMonth) Color(0xFF25272D) else Color(0xFF191B20)
+                count == 1 -> Color(0xFF285B43)
+                count <= 3 -> Color(0xFF39865C)
+                else -> Green
             }
-            Box(Modifier.size(74.dp).clip(CircleShape).background(Color(0xFF1A1C21)), Alignment.Center) {
-                Text("◌", color = Color(0xFF777D89), fontSize = 54.sp)
+            val cell = minOf(colW - 4.dp.toPx(), rowH - 4.dp.toPx()).coerceAtLeast(8.dp.toPx())
+            val left = x + (colW - cell) / 2f; val top = y + (rowH - cell) / 2f
+            drawRoundRect(color, Offset(left, top), androidx.compose.ui.geometry.Size(cell, cell), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+            val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (!inMonth) android.graphics.Color.rgb(100, 102, 110) else android.graphics.Color.rgb(235, 236, 239)
+                textSize = minOf(11.dp.toPx(), cell * .42f); textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             }
+            native.drawText(date.dayOfMonth.toString(), left + cell / 2f, top + cell * .68f, textPaint)
         }
-    }
-}
-
-@Composable private fun SystemPreview(open: () -> Unit) {
-    val c = LocalContext.current
-    var stats by remember { mutableStateOf(deviceStats(c)) }
-    var network by remember { mutableStateOf("↓ —   ↑ —") }
-    LaunchedEffect(Unit) {
-        var oldRx = android.net.TrafficStats.getTotalRxBytes()
-        var oldTx = android.net.TrafficStats.getTotalTxBytes()
-        while (true) {
-            delay(2000)
-            stats = deviceStats(c)
-            val rx = android.net.TrafficStats.getTotalRxBytes()
-            val tx = android.net.TrafficStats.getTotalTxBytes()
-            if (oldRx >= 0 && oldTx >= 0 && rx >= oldRx && tx >= oldTx) {
-                network = "↓ ${formatTrafficRate((rx - oldRx) / 2)}   ↑ ${formatTrafficRate((tx - oldTx) / 2)}"
-            }
-            oldRx = rx; oldTx = tx
-        }
-    }
-    val lines = stats.lines()
-    PremiumCard(Modifier.clickable(onClick = open)) {
-        CardHeading("⌁   System Monitor", "DETAILS  →", open)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val ram = Regex("""RAM ([\d.]+) / ([\d.]+) GB""").find(stats)
-            val storage = Regex("""Disk ([\d.]+) / ([\d.]+) GB""").find(stats)
-            val battery = Regex("""(\d+)%""").find(stats)?.groupValues?.get(1) ?: "—"
-            SystemMini("RAM", ram?.groupValues?.get(1) ?: "—", ram?.groupValues?.get(2)?.let { "$it GB" } ?: "", Blue, Modifier.weight(1f))
-            SystemMini("STORAGE", storage?.groupValues?.get(1) ?: "—", storage?.groupValues?.get(2)?.let { "$it GB" } ?: "", Muted, Modifier.weight(1f))
-            SystemMini("BATTERY", "$battery%", lines.firstOrNull()?.substringAfter("%")?.trim() ?: "", Green, Modifier.weight(1f))
-        }
-        Text("INTERNET  ·  $network", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Text("Tap for device health, permissions and live readings", color = Muted, fontSize = 11.sp)
-    }
-}
-
-private fun formatTrafficRate(bytesPerSecond: Long): String = when {
-    bytesPerSecond >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB/s", bytesPerSecond / 1_000_000.0)
-    bytesPerSecond >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB/s", bytesPerSecond / 1_000.0)
-    else -> "$bytesPerSecond B/s"
-}
-
-@Composable private fun SystemMini(label: String, value: String, sub: String, color: Color, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C21)).padding(10.dp)) {
-        Text(label, color = Muted, fontSize = 9.sp, letterSpacing = .8.sp)
-        Text(value, color = color, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-        Text(sub, color = Muted, fontSize = 10.sp, maxLines = 1)
     }
 }
 
@@ -443,7 +360,7 @@ private fun formatTrafficRate(bytesPerSecond: Long): String = when {
         PremiumCard {
             CardHeading("Contribution activity", "${activity.values.sum()} TOTAL")
             var selectedContributionDay by remember { mutableStateOf(LocalDate.now()) }
-            ContributionGrid(activity, Modifier.fillMaxWidth().height(98.dp)) { selectedContributionDay = it }
+            ContributionGrid(activity, Modifier.fillMaxWidth().height(184.dp)) { selectedContributionDay = it }
             val selectedLogs = logs.filter { it.day == selectedContributionDay.toEpochDay() && it.itemId > 0 }
             val selectedTitles = selectedLogs.mapNotNull { log -> items.find { it.id == log.itemId }?.title }
             Text(selectedContributionDay.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

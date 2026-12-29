@@ -18,19 +18,39 @@ const val RED = 0xFFEF5F5A.toInt()
 abstract class Card(private val layout: Int, private val tab: String = "Today") : AppWidgetProvider() {
     abstract suspend fun draw(c: Context, v: RemoteViews)
 
-    override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = background {
-        val v = RemoteViews(c.packageName, layout)
-        val open = Intent(c, MainActivity::class.java).setData(Uri.parse("life://$tab")).putExtra("tab", tab)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE))
-        face = c.resources.getFont(R.font.urbanist_semi)
-        applyWidgetAppearance(c, v, javaClass.simpleName)
-        draw(c, v)
-        m.updateAppWidget(ids, v)
+    override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+        if (ids.isEmpty()) return
+        background {
+            val views = RemoteViews(c.packageName, layout)
+            try {
+                val open = Intent(c, MainActivity::class.java)
+                    .setData(Uri.parse("life://$tab"))
+                    .putExtra("tab", tab)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                views.setOnClickPendingIntent(
+                    R.id.root,
+                    PendingIntent.getActivity(c, tab.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                )
+                face = c.resources.getFont(R.font.urbanist_semi)
+                applyWidgetAppearance(c, views, javaClass.simpleName, layout)
+                draw(c, views)
+                m.updateAppWidget(ids, views)
+            } catch (error: Exception) {
+                android.util.Log.e("LifeOSWidgets", "Unable to render ${javaClass.simpleName}", error)
+                val fallback = RemoteViews(c.packageName, R.layout.text_widget)
+                fallback.setTextViewText(R.id.h, "${tab} widget")
+                fallback.setTextViewText(R.id.t, "Open Life OS to refresh this widget")
+                runCatching { m.updateAppWidget(ids, fallback) }
+            }
+        }
     }
     private fun background(work: suspend () -> Unit) {
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch { work(); pending.finish() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { work() }
+            catch (error: Exception) { android.util.Log.e("LifeOSWidgets", "Widget update failed", error) }
+            finally { pending.finish() }
+        }
     }
     protected fun tap(c: Context, id: Long): PendingIntent = PendingIntent.getBroadcast(c, 0,
         Intent(c, javaClass).setAction(TAP).setData(Uri.parse("tap://$id")).putExtra("id", id), PendingIntent.FLAG_IMMUTABLE)
@@ -62,7 +82,7 @@ abstract class Card(private val layout: Int, private val tab: String = "Today") 
 }
 
 
-private fun applyWidgetAppearance(c: Context, v: RemoteViews, className: String) {
+private fun applyWidgetAppearance(c: Context, v: RemoteViews, className: String, layout: Int) {
     val key = when (className) {
         "MoneyWidget" -> "money"
         "LifeWidget" -> "habits"
@@ -86,8 +106,13 @@ private fun applyWidgetAppearance(c: Context, v: RemoteViews, className: String)
         "white" -> 0xFFE8E9EC.toInt()
         else -> 0xFF65C98B.toInt()
     }
+    // RemoteViews throws when an action targets an ID absent from the selected layout.
     v.setTextColor(R.id.h, accent)
-    v.setTextColor(R.id.t, accent)
+    if (layout == R.layout.image_widget || layout == R.layout.text_widget) {
+        v.setTextColor(R.id.t, accent)
+    } else {
+        listOf(R.id.r1, R.id.r2, R.id.r3, R.id.r4).forEach { v.setTextColor(it, accent) }
+    }
     val density = prefs.getString("${key}_density", "balanced") ?: "balanced"
     val compact = density == "compact"
     val detailed = density == "detailed"
@@ -95,10 +120,14 @@ private fun applyWidgetAppearance(c: Context, v: RemoteViews, className: String)
         if (compact) 7 else if (detailed) 15 else 11, if (compact) 7 else if (detailed) 15 else 11,
         if (compact) 7 else if (detailed) 15 else 11)
     v.setTextViewTextSize(R.id.h, android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else if (detailed) 17f else 15f)
-    v.setTextViewTextSize(R.id.t, android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else if (detailed) 13f else 12f)
-    if (density == "compact") v.setViewPadding(R.id.t, 0, 0, 0, 0)
+    if (layout == R.layout.image_widget || layout == R.layout.text_widget) {
+        v.setTextViewTextSize(R.id.t, android.util.TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else if (detailed) 13f else 12f)
+    }
+    if (density == "compact" && (layout == R.layout.image_widget || layout == R.layout.text_widget)) {
+        v.setViewPadding(R.id.t, 0, 0, 0, 0)
+    }
     val visible = prefs.getBoolean("${key}_visible", true)
-    v.setViewVisibility(R.id.root, if (visible) View.VISIBLE else View.INVISIBLE)
+    v.setViewVisibility(R.id.root, if (visible) View.VISIBLE else View.GONE)
 }
 
 private var face: Typeface? = null
@@ -148,21 +177,42 @@ class WaterWidget : Card(R.layout.image_widget) {
 class StreakWidget : Card(R.layout.image_widget, "Life") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val counts = Db.dao(c).logs().first().filter { it.itemId > 0 }.groupingBy { it.day }.eachCount()
-        hide(v, R.id.h, R.id.t)
-        v.setImageViewBitmap(R.id.img, picture(320, 140) { p ->
-            for (n in 0..111) {
-                val k = counts[today() - 111 + n] ?: 0
-                p.color = if (k == 0) c.getColor(R.color.track) else Color.argb(minOf(255, 90 + k * 55), 63, 191, 111)
-                val x = (n / 7) * 20f; val y = (n % 7) * 20f
-                drawRoundRect(x, y, x + 16, y + 16, 5f, 5f, p)
+        val month = java.time.YearMonth.now()
+        val start = month.atDay(1).minusDays(10)
+        val days = month.lengthOfMonth() + 20
+        val leading = start.dayOfWeek.value % 7
+        v.setTextViewText(R.id.h, "${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} contributions")
+        v.setTextViewText(R.id.t, "10 days before  ·  ${month.year}  ·  10 days after")
+        v.setImageViewBitmap(R.id.img, picture(320, 330) { p ->
+            val labels = listOf("S", "M", "T", "W", "T", "F", "S")
+            p.color = 0xFF92939B.toInt(); p.textSize = 11f; p.textAlign = Paint.Align.CENTER
+            labels.forEachIndexed { i, label -> drawText(label, (i + .5f) * 45f, 13f, p) }
+            val cell = 25f; val gap = 8f; val top = 24f
+            for (index in 0 until days) {
+                val date = start.plusDays(index.toLong())
+                val position = leading + index
+                val col = position % 7; val row = position / 7
+                val count = counts[date.toEpochDay()] ?: 0
+                p.color = when {
+                    count == 0 -> if (java.time.YearMonth.from(date) == month) 0xFF292C32.toInt() else 0xFF1C1E23.toInt()
+                    count == 1 -> 0xFF285B43.toInt()
+                    count <= 3 -> 0xFF39865C.toInt()
+                    else -> GREEN
+                }
+                val x = col * (cell + gap) + 3f; val y = top + row * (cell + gap)
+                drawRoundRect(x, y, x + cell, y + cell, 7f, 7f, p)
+                p.color = if (java.time.YearMonth.from(date) == month) 0xFFE8E9EC.toInt() else 0xFF777982.toInt()
+                p.textSize = 12f; p.textAlign = Paint.Align.CENTER
+                drawText(date.dayOfMonth.toString(), x + cell / 2f, y + 22f, p)
             }
         })
     }
 }
+
 abstract class ListCard(private val kind: String, private val heading: String) : Card(R.layout.list_widget, "Life") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val d = Db.dao(c); val logs = d.logs().first(); val items = d.items().first()
-        val list = items.filter { i -> i.kind == kind && (kind != "Task" || logs.none { it.itemId == i.id && it.day < today() }) }
+        val list = items.filter { i -> i.kind == kind }
         val note = if (kind == "Task") items.find { it.kind == "Note" } else null
         v.setTextViewText(R.id.h, heading)
         listOf(R.id.r1, R.id.r2, R.id.r3, R.id.r4).forEachIndexed { n, row ->
