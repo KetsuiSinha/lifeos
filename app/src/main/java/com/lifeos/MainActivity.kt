@@ -186,6 +186,49 @@ private fun greeting(): String {
     return when { h < 12 -> "Good morning"; h < 17 -> "Good afternoon"; else -> "Good evening" }
 }
 
+@Composable private fun ClockPreview() {
+    var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = java.time.LocalDateTime.now()
+            delay(1000)
+        }
+    }
+    PremiumCard {
+        CardHeading("◷   Clock", now.format(DateTimeFormatter.ofPattern("EEEE, d MMM")))
+        Text(now.format(DateTimeFormatter.ofPattern("h:mm:ss a")), color = Ink,
+            fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+        Text("${now.format(DateTimeFormatter.ofPattern("EEEE"))} · Local time", color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable private fun SystemPreview(onOpen: () -> Unit) {
+    val context = LocalContext.current
+    var battery by remember { mutableIntStateOf(0) }
+    var charging by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val manager = context.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            battery = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+            val status = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+            charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL
+            delay(30_000)
+        }
+    }
+    PremiumCard(Modifier.clickable(onClick = onOpen)) {
+        CardHeading("▤   System", "VIEW DEVICE  ↗", onOpen)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Battery", color = Muted, fontSize = 11.sp)
+                Text("$battery%", color = if (battery <= 20) Red else Green, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text(if (charging) "⚡ Charging" else "On battery", color = Muted, fontSize = 12.sp)
+        }
+        LinearProgressIndicator(progress = battery / 100f, modifier = Modifier.fillMaxWidth(), color = if (battery <= 20) Red else Green, trackColor = CardEdge)
+    }
+}
+
 @Composable private fun ProgressRing(done: Int, total: Int) {
     val p by animateFloatAsState(if (total == 0) 0f else done.toFloat() / total, spring(stiffness = 90f), label = "progress")
     Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
@@ -325,7 +368,7 @@ private fun datesCount(month: YearMonth) = month.lengthOfMonth() + 20
             val left = x + (colW - cell) / 2f; val top = y + (rowH - cell) / 2f
             drawRoundRect(color, Offset(left, top), androidx.compose.ui.geometry.Size(cell, cell), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
             val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (!inMonth) android.graphics.Color.rgb(100, 102, 110) else android.graphics.Color.rgb(235, 236, 239)
+                this.color = if (!inMonth) android.graphics.Color.rgb(100, 102, 110) else android.graphics.Color.rgb(235, 236, 239)
                 textSize = minOf(11.dp.toPx(), cell * .42f); textAlign = android.graphics.Paint.Align.CENTER
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             }

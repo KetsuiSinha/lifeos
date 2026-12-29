@@ -2,6 +2,7 @@ package com.lifeos
 
 import android.animation.ValueAnimator
 import android.content.ComponentName
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -560,7 +561,7 @@ class Island : NotificationListenerService() {
             val launched = runCatching {
                 val fallback = android.app.PendingIntent.getActivity(
                     this,
-                    item.key.hashCode(),
+                    item.packageName.hashCode(),
                     launchIntent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                 )
