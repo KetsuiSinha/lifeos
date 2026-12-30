@@ -32,7 +32,7 @@ abstract class Card(private val key: String, private val title: String, private 
     open suspend fun act(c: Context, what: String, arg: Long) {}
 
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = background {
-        val v = RemoteViews(c.packageName, R.layout.w)
+        var v = RemoteViews(c.packageName, c.resources.getIdentifier("w_$key", "layout", c.packageName))
         try {
             style(c, v)
             listOf(R.id.big, R.id.sub, R.id.trail).forEach { v.show(it, false) }
@@ -43,9 +43,12 @@ abstract class Card(private val key: String, private val title: String, private 
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             v.setOnClickPendingIntent(R.id.h, PendingIntent.getActivity(c, tab.hashCode(), open, FLAGS))
             draw(c, v)
-        } catch (error: Exception) {
+            // Inflate here first, so a broken layout reports its reason instead of "Couldn't load widget".
+            v.apply(c, android.widget.FrameLayout(c))
+        } catch (error: Throwable) {
             android.util.Log.e("LifeOSWidgets", "Unable to render $key", error)
-            v.text(R.id.sub, "Couldn't load. Tap the title to open Life OS.")
+            v = RemoteViews(c.packageName, android.R.layout.simple_list_item_1)
+            v.setTextViewText(android.R.id.text1, "$key: ${error.cause ?: error}")
         }
         m.updateAppWidget(ids, v)
     }
@@ -105,7 +108,7 @@ abstract class Card(private val key: String, private val title: String, private 
     }
 }
 
-class MoneyWidget : Card("money", "▣  Finance", "Money") {
+class MoneyWidget : Card("money", "Finance", "Money") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val d = Db.dao(c); val all = d.txns().first()
         val month = java.time.YearMonth.now()
@@ -152,7 +155,7 @@ abstract class ListCard(key: String, title: String, private val kinds: List<Stri
         val pages = maxOf(1, (list.size + 3) / 4)
         val page = c.getSharedPreferences(store, Context.MODE_PRIVATE).getInt("page", 0) % pages
         val checkable = list.filter { it.kind != "Note" }
-        v.text(R.id.trail, "${checkable.count { it.id in done }}/${checkable.size} TODAY" + if (pages > 1) "  ·  ${page + 1}/$pages ›" else "")
+        v.text(R.id.trail, "${checkable.count { it.id in done }}/${checkable.size}" + if (pages > 1) "  ›" else "")
         v.setOnClickPendingIntent(R.id.trail, tap(c, "page"))
         v.show(R.id.list, true)
         if (list.isEmpty()) v.text(R.id.sub, "Nothing yet. Add one below.")
@@ -177,8 +180,8 @@ abstract class ListCard(key: String, title: String, private val kinds: List<Stri
         if (what == "page") c.getSharedPreferences(store, Context.MODE_PRIVATE).let { it.edit().putInt("page", it.getInt("page", 0) + 1).apply() }
     }
 }
-class LifeWidget : ListCard("habits", "◎  Habits", listOf("Habit"))
-class NoteWidget : ListCard("tasks", "Tasks & notes", listOf("Task", "Note"))
+class LifeWidget : ListCard("habits", "Habits", listOf("Habit"))
+class NoteWidget : ListCard("tasks", "Tasks", listOf("Task", "Note"))
 
 class StreakWidget : Card("contributions", "Contributions", "Life") {
     private suspend fun next(c: Context): Item? {
@@ -208,20 +211,22 @@ class StreakWidget : Card("contributions", "Contributions", "Life") {
     override suspend fun act(c: Context, what: String, arg: Long) { Db.dao(c).add(Log(arg, today())) }
 }
 
-class SystemWidget : Card("system", "⌁  System", "System") {
+class SystemWidget : Card("system", "System", "System") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val stats = deviceStats(c)
         val ram = Regex("""RAM ([\d.]+) / ([\d.]+)""").find(stats)?.groupValues
         val disk = Regex("""Disk ([\d.]+) / ([\d.]+)""").find(stats)?.groupValues
         val battery = Regex("""(\d+)%""").find(stats)?.groupValues?.get(1) ?: "—"
-        metrics(v, Triple(ram?.get(1) ?: "—", "RAM / ${ram?.get(2)} GB", BLUE),
-            Triple(disk?.get(1) ?: "—", "DISK / ${disk?.get(2)} GB", INK), Triple("$battery%", "BATTERY", GREEN))
+        v.show(R.id.list, true)
+        v.text(R.id.r1, "RAM  ${ram?.get(1)} / ${ram?.get(2)} GB", BLUE)
+        v.text(R.id.r2, "Disk  ${disk?.get(1)} / ${disk?.get(2)} GB", INK)
+        v.text(R.id.r3, "Battery  $battery%", GREEN)
+        v.text(R.id.r4, null)
         val rx = android.net.TrafficStats.getTotalRxBytes(); val tx = android.net.TrafficStats.getTotalTxBytes()
         delay(1000)
         v.text(R.id.sub, "↓ ${rate(android.net.TrafficStats.getTotalRxBytes() - rx)}   ↑ ${rate(android.net.TrafficStats.getTotalTxBytes() - tx)}", BLUE)
-        v.text(R.id.trail, "↻ ${java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))}")
+        v.text(R.id.trail, "↻")
         v.setOnClickPendingIntent(R.id.trail, tap(c, "refresh"))
-        buttons(v, "Refresh", tap(c, "refresh"))
     }
     private fun rate(b: Long) = when {
         b >= 1_000_000 -> "%.1f MB/s".format(b / 1_000_000.0)
