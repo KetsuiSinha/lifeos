@@ -27,16 +27,15 @@ private fun RemoteViews.text(id: Int, value: CharSequence?, color: Int? = null) 
 }
 private fun RemoteViews.show(id: Int, on: Boolean) = setViewVisibility(id, if (on) View.VISIBLE else View.GONE)
 
-abstract class Card(private val key: String, private val title: String, private val tab: String) : AppWidgetProvider() {
+abstract class Card(private val key: String, private val layout: Int, private val title: String, private val tab: String) : AppWidgetProvider() {
     abstract suspend fun draw(c: Context, v: RemoteViews)
     open suspend fun act(c: Context, what: String, arg: Long) {}
 
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = background {
-        var v = RemoteViews(c.packageName, c.resources.getIdentifier("w_$key", "layout", c.packageName))
+        var v = RemoteViews(c.packageName, layout)
         try {
             style(c, v)
-            listOf(R.id.big, R.id.sub, R.id.trail).forEach { v.show(it, false) }
-            listOf(R.id.metrics, R.id.img, R.id.list, R.id.buttons).forEach { v.show(it, false) }
+            listOf(R.id.big, R.id.sub, R.id.trail, R.id.metrics, R.id.img, R.id.list, R.id.buttons).forEach { v.show(it, false) }
             v.text(R.id.h, "$title  ↗")
             // Only the title opens the app. Everything else acts in place.
             val open = Intent(c, MainActivity::class.java).setData(Uri.parse("life://$tab")).putExtra("tab", tab)
@@ -109,7 +108,7 @@ abstract class Card(private val key: String, private val title: String, private 
     }
 }
 
-class MoneyWidget : Card("money", "Finance", "Money") {
+class MoneyWidget : Card("money", R.layout.w_money, "Finance", "Money") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val d = Db.dao(c); val all = d.txns().first()
         val month = java.time.YearMonth.now()
@@ -123,7 +122,7 @@ class MoneyWidget : Card("money", "Finance", "Money") {
     }
 }
 
-class WaterWidget : Card("water", "Water", "Today") {
+class WaterWidget : Card("water", R.layout.w_water, "Water", "Today") {
     private suspend fun glasses(c: Context) = Db.dao(c).logs().first().filter { it.day == today() && it.itemId in -12L..-1L }
     override suspend fun draw(c: Context, v: RemoteViews) {
         val n = glasses(c).size
@@ -147,7 +146,7 @@ private suspend fun toggle(c: Context, id: Long) {
     if (old == null) Db.dao(c).add(Log(id, today())) else Db.dao(c).delete(old)
 }
 
-abstract class ListCard(key: String, title: String, private val kinds: List<String>) : Card(key, title, "Life") {
+abstract class ListCard(key: String, layout: Int, title: String, private val kinds: List<String>) : Card(key, layout, title, "Life") {
     private val store = "widget_page_$key"
     override suspend fun draw(c: Context, v: RemoteViews) {
         val d = Db.dao(c); val logs = d.logs().first()
@@ -181,10 +180,10 @@ abstract class ListCard(key: String, title: String, private val kinds: List<Stri
         if (what == "page") c.getSharedPreferences(store, Context.MODE_PRIVATE).let { it.edit().putInt("page", it.getInt("page", 0) + 1).apply() }
     }
 }
-class LifeWidget : ListCard("habits", "Habits", listOf("Habit"))
-class NoteWidget : ListCard("tasks", "Tasks", listOf("Task", "Note"))
+class LifeWidget : ListCard("habits", R.layout.w_habits, "Habits", listOf("Habit"))
+class NoteWidget : ListCard("tasks", R.layout.w_tasks, "Tasks", listOf("Task", "Note"))
 
-class StreakWidget : Card("contributions", "Contributions", "Life") {
+class StreakWidget : Card("contributions", R.layout.w_contributions, "Contributions", "Life") {
     private suspend fun next(c: Context): Item? {
         val done = Db.dao(c).logs().first().filter { it.day == today() }.map { it.itemId }
         return Db.dao(c).items().first().firstOrNull { it.kind == "Habit" && it.id !in done }
@@ -212,7 +211,7 @@ class StreakWidget : Card("contributions", "Contributions", "Life") {
     override suspend fun act(c: Context, what: String, arg: Long) { Db.dao(c).add(Log(arg, today())) }
 }
 
-class SystemWidget : Card("system", "System", "System") {
+class SystemWidget : Card("system", R.layout.w_system, "System", "System") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val stats = deviceStats(c)
         fun meter(name: Int, value: Int, bar: Int, label: String, regex: String) {
@@ -267,7 +266,7 @@ private fun clips(c: Context) = runCatching {
     org.json.JSONArray(c.getSharedPreferences("lifeos_features", Context.MODE_PRIVATE).getString("clipboard_vault", "[]"))
 }.getOrElse { org.json.JSONArray() }
 
-class ClipboardWidget : Card("clipboard", "Clipboard", "Tools") {
+class ClipboardWidget : Card("clipboard", R.layout.w_clipboard, "Clipboard", "Tools") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val a = clips(c)
         v.text(R.id.trail, "TAP TO COPY")

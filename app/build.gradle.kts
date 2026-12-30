@@ -6,6 +6,9 @@ android {
     namespace = "com.lifeos"; compileSdk = 35
     defaultConfig { applicationId = "com.lifeos"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1" }
     buildFeatures { compose = true }
+    // Launchers can keep a previous build's widget layouts, so a shifted ID renders a blank widget.
+    // Add every new widget view, layout and drawable here; never renumber existing lines.
+    androidResources { additionalParameters += listOf("--stable-ids", file("stable-ids.txt").path) }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
