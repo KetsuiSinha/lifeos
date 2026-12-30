@@ -59,9 +59,6 @@ fun FeaturesHub() {
     var appRule by remember { mutableStateOf("compact") }
     var appPriority by remember { mutableStateOf("normal") }
     var snooze by remember { mutableStateOf(prefs.getInt("snooze_minutes", 15)) }
-    var waterEnabled by remember { mutableStateOf(prefs.getBoolean("water_reminders_enabled", false)) }
-    var waterInterval by remember { mutableIntStateOf(prefs.getInt("water_interval_minutes", 60).coerceIn(15, 240)) }
-    var timerRunning by remember { mutableStateOf(prefs.getBoolean("lifeos_timer_running", false)) }
     var focusMinutes by remember { mutableIntStateOf(prefs.getInt("focus_minutes", 45)) }
     var focusActive by remember { mutableStateOf(prefs.getBoolean("focus_active", false)) }
     var gaming by remember { mutableStateOf(prefs.getBoolean("gaming_mode", false)) }
@@ -124,36 +121,6 @@ fun FeaturesHub() {
                 if (text.isNotBlank()) { val a = readArray(c, "clipboard_vault"); a.put(JSONObject().put("text", text).put("time", System.currentTimeMillis())); while (a.length() > 50) a.remove(0); writeArray(c, "clipboard_vault", a); refreshWidgets(c); clipboardMessage = "Saved locally · ${a.length()} entries"; refresh++ } else clipboardMessage = "Clipboard is empty"
             }
             if (clips.length() > 0) Text("${clips.length()} saved snippets · newest: ${clips.optJSONObject(clips.length()-1)?.optString("text")?.take(72)}", color = FMuted, fontSize = 12.sp)
-        }
-
-        FeatureCard("Water reminders on Island", "Show a hydration prompt at the interval you choose") {
-            FSwitch("Enable Island water reminders", waterEnabled) { enabled ->
-                waterEnabled = enabled
-                prefs.edit().putBoolean("water_reminders_enabled", enabled).putLong("water_next_at", if (enabled) System.currentTimeMillis() + waterInterval * 60_000L else 0L).apply()
-                c.sendBroadcast(Intent("com.lifeos.WATER_SETTINGS_CHANGED").setPackage(c.packageName))
-            }
-            Text("Reminder interval · ${waterInterval} minutes", color = FInk, fontSize = 12.sp)
-            Slider(value = waterInterval.toFloat(), onValueChange = { waterInterval = (it / 5f).toInt() * 5 }, valueRange = 15f..240f, steps = 44)
-            FButton("Save water interval") {
-                prefs.edit().putInt("water_interval_minutes", waterInterval).putLong("water_next_at", if (waterEnabled) System.currentTimeMillis() + waterInterval * 60_000L else 0L).apply()
-                c.sendBroadcast(Intent("com.lifeos.WATER_SETTINGS_CHANGED").setPackage(c.packageName))
-            }
-            Text("The Island reminder stays visible until acknowledged. Android may delay reminders if LifeOS is force-stopped or its notification-listener service is disabled.", color = FMuted, fontSize = 11.sp)
-        }
-
-        FeatureCard("Island timer", "Start a simple elapsed timer and keep it visible on the Island") {
-            val startedAt = prefs.getLong("lifeos_timer_started_at", 0L)
-            val elapsed = if (timerRunning && startedAt > 0L) ((System.currentTimeMillis() - startedAt).coerceAtLeast(0L) / 1000L) else 0L
-            Text(if (timerRunning) String.format(java.util.Locale.US, "Running · %02d:%02d elapsed", elapsed / 60L, elapsed % 60L) else "Timer stopped", color = FInk, fontSize = 14.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FButton(if (timerRunning) "Stop timer" else "Start timer") {
-                    timerRunning = !timerRunning
-                    prefs.edit().putBoolean("lifeos_timer_running", timerRunning).putLong("lifeos_timer_started_at", if (timerRunning) System.currentTimeMillis() else 0L).apply()
-                    c.sendBroadcast(Intent("com.lifeos.TIMER_CHANGED").setPackage(c.packageName)); refresh++
-                }
-                TextButton(onClick = { timerRunning = false; prefs.edit().putBoolean("lifeos_timer_running", false).putLong("lifeos_timer_started_at", 0L).apply(); c.sendBroadcast(Intent("com.lifeos.TIMER_CHANGED").setPackage(c.packageName)); refresh++ }) { Text("Reset") }
-            }
-            Text("The Island displays elapsed time while this timer is running. It is independent of the Android Clock app timer.", color = FMuted, fontSize = 11.sp)
         }
 
         FeatureCard("Notification snooze", "Choose the default return interval for snoozed alerts") {

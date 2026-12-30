@@ -1,4 +1,4 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="14dp" android:background="@drawable/hero" android:gravity="center_vertical">
-    <TextClock android:fontFamily="@font/urbanist" android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="h:mm a" android:format24Hour="HH:mm" android:textSize="38sp" android:textColor="@color/ink"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="14dp" android:background="@drawable/card" android:gravity="center_vertical">
+    <TextClock android:fontFamily="@font/urbanist" android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="h:mm a" android:format24Hour="HH:mm" android:textSize="47sp" android:textColor="@color/ink"/>
     <TextClock android:fontFamily="@font/urbanist" android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="EEE, d MMM" android:format24Hour="EEE, d MMM" android:textColor="@color/sub" android:textSize="13sp"/>
 </LinearLayout>
