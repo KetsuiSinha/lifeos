@@ -100,6 +100,7 @@ abstract class Card(private val key: String, private val title: String, private 
     protected val rowIds = listOf(R.id.r1, R.id.r2, R.id.r3, R.id.r4)
 
     override fun onReceive(c: Context, i: Intent) {
+        if (i.action == Intent.ACTION_POWER_CONNECTED || i.action == Intent.ACTION_POWER_DISCONNECTED) return refreshWidgets(c)
         if (i.action != TAP) return super.onReceive(c, i)
         background {
             act(c, i.getStringExtra("what").orEmpty(), i.getLongExtra("arg", 0))
@@ -214,19 +215,46 @@ class StreakWidget : Card("contributions", "Contributions", "Life") {
 class SystemWidget : Card("system", "System", "System") {
     override suspend fun draw(c: Context, v: RemoteViews) {
         val stats = deviceStats(c)
-        val ram = Regex("""RAM ([\d.]+) / ([\d.]+)""").find(stats)?.groupValues
-        val disk = Regex("""Disk ([\d.]+) / ([\d.]+)""").find(stats)?.groupValues
-        val battery = Regex("""(\d+)%""").find(stats)?.groupValues?.get(1) ?: "—"
-        v.show(R.id.list, true)
-        v.text(R.id.r1, "RAM  ${ram?.get(1)} / ${ram?.get(2)} GB", BLUE)
-        v.text(R.id.r2, "Disk  ${disk?.get(1)} / ${disk?.get(2)} GB", INK)
-        v.text(R.id.r3, "Battery  $battery%", GREEN)
-        v.text(R.id.r4, null)
+        fun meter(name: Int, value: Int, bar: Int, label: String, regex: String) {
+            val g = Regex(regex).find(stats)?.groupValues
+            val used = g?.get(1)?.toFloatOrNull() ?: 0f
+            val total = g?.get(2)?.toFloatOrNull() ?: 0f
+            v.setTextViewText(name, label)
+            v.setTextViewText(value, if (total > 0) "${(used * 100 / total).toInt()}%" else "—")
+            v.setProgressBar(bar, 100, if (total > 0) (used * 100 / total).toInt() else 0, false)
+        }
+        meter(R.id.ram_name, R.id.ram_val, R.id.ram_bar, "RAM", """RAM ([\d.]+) / ([\d.]+)""")
+        meter(R.id.disk_name, R.id.disk_val, R.id.disk_bar, "Storage", """Disk ([\d.]+) / ([\d.]+)""")
+
+        val level = (Regex("""(\d+)%""").find(stats)?.groupValues?.get(1)?.toInt() ?: 0).coerceIn(0, 100)
+        val charging = stats.startsWith("⚡") && level < 100
+        v.setTextViewText(R.id.batt_name, if (charging) "Charging" else "Battery")
+        v.setTextViewText(R.id.batt_val, "$level%")
+        v.setProgressBar(R.id.batt_bar, 100, level, false)
+        v.show(R.id.batt, !charging)
+        v.show(R.id.charging, charging)
+        v.setImageViewBitmap(R.id.batt, battery(level / 100f, if (level <= 20) RED else GREEN))
+        // Four frames that fill from the current level to full, looped by the ViewFlipper.
+        if (charging) listOf(R.id.f0, R.id.f1, R.id.f2, R.id.f3).forEachIndexed { n, id ->
+            v.setImageViewBitmap(id, battery(level / 100f + (1f - level / 100f) * n / 3f, GREEN))
+        }
+
         val rx = android.net.TrafficStats.getTotalRxBytes(); val tx = android.net.TrafficStats.getTotalTxBytes()
         delay(1000)
-        v.text(R.id.sub, "↓ ${rate(android.net.TrafficStats.getTotalRxBytes() - rx)}   ↑ ${rate(android.net.TrafficStats.getTotalTxBytes() - tx)}", BLUE)
+        v.setTextViewText(R.id.down_label, "↓ DOWN")
+        v.setTextViewText(R.id.up_label, "↑ UP")
+        v.setTextViewText(R.id.down, rate(android.net.TrafficStats.getTotalRxBytes() - rx))
+        v.setTextViewText(R.id.up, rate(android.net.TrafficStats.getTotalTxBytes() - tx))
         v.text(R.id.trail, "↻")
         v.setOnClickPendingIntent(R.id.trail, tap(c, "refresh"))
+    }
+    private fun battery(fill: Float, color: Int) = picture(60, 60) { p ->
+        p.color = INK; p.style = Paint.Style.STROKE; p.strokeWidth = 5f
+        drawRoundRect(14f, 10f, 46f, 56f, 7f, 7f, p)
+        p.style = Paint.Style.FILL
+        drawRoundRect(23f, 2f, 37f, 9f, 2f, 2f, p)
+        p.color = color
+        drawRoundRect(20f, 50f - 34f * fill.coerceIn(0f, 1f), 40f, 50f, 2f, 2f, p)
     }
     private fun rate(b: Long) = when {
         b >= 1_000_000 -> "%.1f MB/s".format(b / 1_000_000.0)
